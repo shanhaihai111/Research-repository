@@ -45,6 +45,13 @@ def test_failed_source_is_not_zero():
         rows,audit,examples=r.route_records('C2',{'title':'CEBPD','section':'C','source_queries':{'pubmed':'CEBPD'},'include_any':['cebpd']},START,END,c,('pubmed',))
     assert audit['status']=='PARTIAL_FAILURE' and audit['sources']['PubMed']['retrieved'] is None
 
+def test_route_query_union():
+    c=s.Client()
+    with patch.object(c,'crossref',side_effect=[([{'DOI':'10.1/a','title':['Alpha'],'published-online':{'date-parts':[[2026,11,25]]}}],{'returned':1}),
+                                                ([{'DOI':'10.1/b','title':['Beta'],'published-online':{'date-parts':[[2026,11,25]]}}],{'returned':1})]) as search:
+        rows,audit,_=r.route_records('B1',{'title':'B1','section':'B','source_queries':{'crossref':['taste receptor','TAS2R']},'include_any':[],'display_limit':8},START,END,c,('crossref',))
+    assert search.call_count==2 and len(rows)==2 and audit['sources']['Crossref']['retrieved']==2
+
 def test_europepmc_cursor():
     c=s.Client();calls=[]
     def fake(url,params=None,**kw):
@@ -72,4 +79,4 @@ def test_http_414_fails_and_429_retries():
         sleep.assert_called_once_with(1)
 
 if __name__=='__main__':
-    test_pubmed_post_and_pages();test_crossref_cursor();test_openalex_page_size();test_failed_source_is_not_zero();test_europepmc_cursor();test_http_414_fails_and_429_retries();print('search client tests passed')
+    test_pubmed_post_and_pages();test_crossref_cursor();test_openalex_page_size();test_failed_source_is_not_zero();test_route_query_union();test_europepmc_cursor();test_http_414_fails_and_429_retries();print('search client tests passed')

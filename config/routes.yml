@@ -8,8 +8,9 @@ routes:
     section: A
     title: A1　抑郁症研究
     source_queries:
-      pubmed: (("Depressive Disorder"[Mesh] OR "Depressive Disorder, Major"[Mesh] OR "major depressive disorder"[Title/Abstract] OR "depressive
-        disorder*"[Title/Abstract] OR depression[Title/Abstract] OR "depressive symptoms"[Title/Abstract] OR "treatment-resistant depression"[Title/Abstract]))
+      pubmed: (("Depressive Disorder"[Mesh] OR "Depressive Disorder, Major"[Mesh] OR "major depressive disorder"[Title/Abstract]
+        OR "depressive disorder*"[Title/Abstract] OR depression[Title/Abstract] OR "depressive symptoms"[Title/Abstract] OR
+        "treatment-resistant depression"[Title/Abstract]))
       crossref: major depressive disorder depression treatment-resistant depression
       openalex: major depressive disorder depression
       europepmc: TITLE_ABS:depression OR TITLE_ABS:"major depressive disorder"
@@ -21,11 +22,11 @@ routes:
     section: A
     title: A2 抑郁症临床进展
     source_queries:
-      pubmed: ("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract]) AND (guideline[Publication
-        Type] OR practice guideline[Publication Type] OR randomized controlled trial[Publication Type] OR consensus[Title/Abstract] OR trial[Title/Abstract]
-        OR treatment[Title/Abstract])
-      europepmc: (TITLE_ABS:depression OR TITLE_ABS:"major depressive disorder") AND (TITLE_ABS:guideline OR TITLE_ABS:consensus OR TITLE_ABS:"randomized
-        trial" OR TITLE_ABS:treatment)
+      pubmed: ("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract]) AND
+        (guideline[Publication Type] OR practice guideline[Publication Type] OR randomized controlled trial[Publication Type]
+        OR consensus[Title/Abstract] OR trial[Title/Abstract] OR treatment[Title/Abstract])
+      europepmc: (TITLE_ABS:depression OR TITLE_ABS:"major depressive disorder") AND (TITLE_ABS:guideline OR TITLE_ABS:consensus
+        OR TITLE_ABS:"randomized trial" OR TITLE_ABS:treatment)
       crossref: depression clinical guideline randomized trial treatment consensus
       openalex: depression clinical guideline randomized trial treatment
     include_any:
@@ -44,16 +45,27 @@ routes:
     section: B
     title: B1 精神疾病与味觉受体
     source_queries:
-      pubmed: (("Mental Disorders"[Mesh] OR "Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR bipolar[Title/Abstract] OR schizophrenia[Title/Abstract]
-        OR anxiety[Title/Abstract] OR PTSD[Title/Abstract] OR OCD[Title/Abstract] OR ADHD[Title/Abstract] OR autism[Title/Abstract] OR psychosis[Title/Abstract]
-        OR "substance use"[Title/Abstract] OR "eating disorder*"[Title/Abstract]) AND (TAS2R[Title/Abstract] OR T2R[Title/Abstract] OR "bitter
-        taste receptor*"[Title/Abstract] OR "bitter receptor*"[Title/Abstract] OR "extraoral bitter taste receptor*"[Title/Abstract] OR TAS1R1[Title/Abstract]
-        OR TAS1R2[Title/Abstract] OR TAS1R3[Title/Abstract] OR T1R1[Title/Abstract] OR T1R2[Title/Abstract] OR T1R3[Title/Abstract] OR "sweet
-        taste receptor*"[Title/Abstract] OR "umami taste receptor*"[Title/Abstract] OR "sour taste receptor*"[Title/Abstract] OR "sour taste sensing"[Title/Abstract]
+      pubmed: (("Mental Disorders"[Mesh] OR "Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR bipolar[Title/Abstract]
+        OR schizophrenia[Title/Abstract] OR anxiety[Title/Abstract] OR PTSD[Title/Abstract] OR OCD[Title/Abstract] OR ADHD[Title/Abstract]
+        OR autism[Title/Abstract] OR psychosis[Title/Abstract] OR "substance use"[Title/Abstract] OR "eating disorder*"[Title/Abstract])
+        AND (TAS2R*[Title/Abstract] OR T2R*[Title/Abstract] OR "bitter taste receptor*"[Title/Abstract] OR "bitter receptor*"[Title/Abstract]
+        OR "extraoral bitter taste receptor*"[Title/Abstract] OR TAS1R1[Title/Abstract] OR TAS1R2[Title/Abstract] OR TAS1R3[Title/Abstract]
+        OR T1R1[Title/Abstract] OR T1R2[Title/Abstract] OR T1R3[Title/Abstract] OR "sweet taste receptor*"[Title/Abstract]
+        OR "umami taste receptor*"[Title/Abstract] OR "sour taste receptor*"[Title/Abstract] OR "sour taste sensing"[Title/Abstract]
         OR OTOP1[Title/Abstract] OR PKD2L1[Title/Abstract]))
-      crossref: psychiatric mental disorder taste receptor TAS2R
-      openalex: psychiatric mental disorder taste receptor TAS2R
-      europepmc: (TITLE_ABS:psychiatric OR TITLE_ABS:depression) AND (TITLE_ABS:TAS2R OR TITLE_ABS:"taste receptor")
+      crossref:
+      - psychiatric TAS2R
+      - depression bitter taste receptor
+      - psychiatric sweet taste receptor
+      - psychiatric umami taste receptor
+      - psychiatric sour taste OTOP1
+      openalex:
+      - psychiatric TAS2R
+      - depression taste receptor
+      - psychiatric sweet umami sour taste receptor
+      europepmc: (TITLE_ABS:psychiatric OR TITLE_ABS:depression OR TITLE_ABS:bipolar OR TITLE_ABS:schizophrenia OR TITLE_ABS:anxiety
+        OR TITLE_ABS:autism OR TITLE_ABS:psychosis OR TITLE_ABS:ADHD) AND (TITLE_ABS:TAS2R* OR TITLE_ABS:TAS1R* OR TITLE_ABS:T2R*
+        OR TITLE_ABS:OTOP1 OR TITLE_ABS:PKD2L1 OR TITLE_ABS:"taste receptor")
     include_any:
     - depress
     - bipolar
@@ -87,14 +99,24 @@ routes:
     section: B
     title: B2 疾病与味觉感知
     source_queries:
-      pubmed: (("Diseases"[Mesh] OR disease*[Title/Abstract] OR disorder*[Title/Abstract] OR syndrome*[Title/Abstract] OR depression[Title/Abstract]
-        OR cancer[Title/Abstract] OR diabetes[Title/Abstract]) AND ("taste perception"[Title/Abstract] OR "taste dysfunction"[Title/Abstract]
-        OR "gustatory function"[Title/Abstract] OR "gustatory perception"[Title/Abstract] OR dysgeusia[Title/Abstract] OR hypogeusia[Title/Abstract]
-        OR ageusia[Title/Abstract] OR "taste sensitivity"[Title/Abstract] OR "taste threshold"[Title/Abstract] OR "bitter taste perception"[Title/Abstract]
-        OR "sweet taste perception"[Title/Abstract] OR "sour taste perception"[Title/Abstract] OR "taste preference"[Title/Abstract] OR "taste
-        recognition"[Title/Abstract] OR "gustatory processing"[Title/Abstract]))
-      crossref: disease taste perception gustatory dysgeusia
-      openalex: disease taste perception gustatory dysgeusia
+      pubmed: (("Diseases"[Mesh] OR disease*[Title/Abstract] OR disorder*[Title/Abstract] OR syndrome*[Title/Abstract] OR
+        depression[Title/Abstract] OR cancer[Title/Abstract] OR diabetes[Title/Abstract]) AND ("taste perception"[Title/Abstract]
+        OR "taste dysfunction"[Title/Abstract] OR "gustatory function"[Title/Abstract] OR "gustatory perception"[Title/Abstract]
+        OR dysgeusia[Title/Abstract] OR hypogeusia[Title/Abstract] OR ageusia[Title/Abstract] OR "taste sensitivity"[Title/Abstract]
+        OR "taste threshold"[Title/Abstract] OR "bitter taste perception"[Title/Abstract] OR "sweet taste perception"[Title/Abstract]
+        OR "sour taste perception"[Title/Abstract] OR "taste preference"[Title/Abstract] OR "taste recognition"[Title/Abstract]
+        OR "gustatory processing"[Title/Abstract]))
+      crossref:
+      - disease taste perception
+      - disease dysgeusia
+      - disease hypogeusia
+      - disease gustatory function
+      - depression taste sensitivity
+      openalex:
+      - disease taste perception
+      - disease dysgeusia
+      - disease gustatory function
+      - depression taste threshold
       europepmc: (TITLE_ABS:disease OR TITLE_ABS:disorder) AND (TITLE_ABS:"taste perception" OR TITLE_ABS:dysgeusia OR TITLE_ABS:gustatory)
     include_any: []
     require_any:
@@ -114,11 +136,12 @@ routes:
     section: B
     title: B3　疾病与味觉受体/感知前沿拓展
     source_queries:
-      pubmed: (("Disease"[Mesh] OR disease*[Title/Abstract] OR disorder*[Title/Abstract] OR syndrome*[Title/Abstract]) AND (TAS2R[Title/Abstract]
-        OR T2R[Title/Abstract] OR "taste receptor*"[Title/Abstract] OR "bitter receptor*"[Title/Abstract] OR TAS1R1[Title/Abstract] OR TAS1R2[Title/Abstract]
-        OR TAS1R3[Title/Abstract] OR OTOP1[Title/Abstract] OR PKD2L1[Title/Abstract] OR "taste perception"[Title/Abstract] OR "taste dysfunction"[Title/Abstract]
-        OR gustatory[Title/Abstract] OR dysgeusia[Title/Abstract] OR hypogeusia[Title/Abstract] OR ageusia[Title/Abstract] OR "taste sensitivity"[Title/Abstract]
-        OR "taste threshold"[Title/Abstract] OR "taste preference"[Title/Abstract]))
+      pubmed: (("Disease"[Mesh] OR disease*[Title/Abstract] OR disorder*[Title/Abstract] OR syndrome*[Title/Abstract]) AND
+        (TAS2R*[Title/Abstract] OR T2R*[Title/Abstract] OR "taste receptor*"[Title/Abstract] OR "bitter receptor*"[Title/Abstract]
+        OR TAS1R1[Title/Abstract] OR TAS1R2[Title/Abstract] OR TAS1R3[Title/Abstract] OR OTOP1[Title/Abstract] OR PKD2L1[Title/Abstract]
+        OR "taste perception"[Title/Abstract] OR "taste dysfunction"[Title/Abstract] OR gustatory[Title/Abstract] OR dysgeusia[Title/Abstract]
+        OR hypogeusia[Title/Abstract] OR ageusia[Title/Abstract] OR "taste sensitivity"[Title/Abstract] OR "taste threshold"[Title/Abstract]
+        OR "taste preference"[Title/Abstract]))
       crossref: disease taste receptor bitter receptor taste perception gustatory
       openalex: disease taste receptor taste perception gustatory
       europepmc: TITLE_ABS:TAS2R OR TITLE_ABS:"taste receptor" OR TITLE_ABS:gustatory
@@ -147,16 +170,18 @@ routes:
     section: C
     title: C1　精神疾病与脑屏障/脉络丛
     source_queries:
-      pubmed: (("Mental Disorders"[Mesh] OR "psychiatric disorder*"[Title/Abstract] OR "mental disorder*"[Title/Abstract] OR neuropsychiatric[Title/Abstract]
-        OR depression[Title/Abstract] OR bipolar[Title/Abstract] OR schizophrenia[Title/Abstract] OR psychosis[Title/Abstract] OR anxiety[Title/Abstract]
-        OR PTSD[Title/Abstract] OR OCD[Title/Abstract] OR ADHD[Title/Abstract] OR autism[Title/Abstract] OR "substance use"[Title/Abstract] OR
-        "eating disorder*"[Title/Abstract]) AND ("blood-brain barrier"[Title/Abstract] OR "blood brain barrier"[Title/Abstract] OR BBB[Title/Abstract]
-        OR "BBB permeability"[Title/Abstract] OR "blood-CSF barrier"[Title/Abstract] OR "blood-cerebrospinal fluid barrier"[Title/Abstract] OR
-        BCSFB[Title/Abstract] OR "choroid plexus"[Title/Abstract] OR "choroid plexus epithelial"[Title/Abstract] OR "brain barrier dysfunction"[Title/Abstract]
+      pubmed: (("Mental Disorders"[Mesh] OR "psychiatric disorder*"[Title/Abstract] OR "mental disorder*"[Title/Abstract]
+        OR neuropsychiatric[Title/Abstract] OR depression[Title/Abstract] OR bipolar[Title/Abstract] OR schizophrenia[Title/Abstract]
+        OR psychosis[Title/Abstract] OR anxiety[Title/Abstract] OR PTSD[Title/Abstract] OR OCD[Title/Abstract] OR ADHD[Title/Abstract]
+        OR autism[Title/Abstract] OR "substance use"[Title/Abstract] OR "eating disorder*"[Title/Abstract]) AND ("blood-brain
+        barrier"[Title/Abstract] OR "blood brain barrier"[Title/Abstract] OR BBB[Title/Abstract] OR "BBB permeability"[Title/Abstract]
+        OR "blood-CSF barrier"[Title/Abstract] OR "blood-cerebrospinal fluid barrier"[Title/Abstract] OR BCSFB[Title/Abstract]
+        OR "choroid plexus"[Title/Abstract] OR "choroid plexus epithelial"[Title/Abstract] OR "brain barrier dysfunction"[Title/Abstract]
         OR "brain endothelial barrier"[Title/Abstract]))
       crossref: psychiatric disorder blood brain barrier choroid plexus
       openalex: psychiatric disorder blood brain barrier choroid plexus
-      europepmc: (TITLE_ABS:psychiatric OR TITLE_ABS:depression) AND (TITLE_ABS:"blood-brain barrier" OR TITLE_ABS:"choroid plexus")
+      europepmc: (TITLE_ABS:psychiatric OR TITLE_ABS:depression) AND (TITLE_ABS:"blood-brain barrier" OR TITLE_ABS:"choroid
+        plexus")
     include_any:
     - blood-brain barrier
     - blood brain barrier
@@ -188,8 +213,8 @@ routes:
     section: C
     title: C2　CEBPD机制研究
     source_queries:
-      pubmed: ((CEBPD[Title/Abstract] OR "C/EBPδ"[Title/Abstract] OR "C/EBP delta"[Title/Abstract] OR "C/EBP-delta"[Title/Abstract] OR "CCAAT/enhancer-binding
-        protein delta"[Title/Abstract] OR "CCAAT enhancer binding protein delta"[Title/Abstract]))
+      pubmed: ((CEBPD[Title/Abstract] OR "C/EBPδ"[Title/Abstract] OR "C/EBP delta"[Title/Abstract] OR "C/EBP-delta"[Title/Abstract]
+        OR "CCAAT/enhancer-binding protein delta"[Title/Abstract] OR "CCAAT enhancer binding protein delta"[Title/Abstract]))
       crossref: CEBPD C/EBP delta
       openalex: CEBPD C/EBP delta
       europepmc: TITLE_ABS:CEBPD OR TITLE_ABS:"C/EBP delta"
@@ -206,10 +231,10 @@ routes:
     section: C
     title: C3　抑郁症与神经炎症
     source_queries:
-      pubmed: (("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract]) AND (neuroinflammation[Title/Abstract]
-        OR neuroinflammatory[Title/Abstract] OR "brain inflammation"[Title/Abstract] OR "microglial activation"[Title/Abstract] OR (microglia[Title/Abstract]
-        AND inflammation[Title/Abstract]) OR (astrocyte*[Title/Abstract] AND inflammation[Title/Abstract]) OR "CNS immune activation"[Title/Abstract]
-        OR "neuroimmune signaling"[Title/Abstract]))
+      pubmed: (("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract])
+        AND (neuroinflammation[Title/Abstract] OR neuroinflammatory[Title/Abstract] OR "brain inflammation"[Title/Abstract]
+        OR "microglial activation"[Title/Abstract] OR (microglia[Title/Abstract] AND inflammation[Title/Abstract]) OR (astrocyte*[Title/Abstract]
+        AND inflammation[Title/Abstract]) OR "CNS immune activation"[Title/Abstract] OR "neuroimmune signaling"[Title/Abstract]))
       crossref: depression neuroinflammation microglia neuroimmune
       openalex: depression neuroinflammation microglia neuroimmune
       europepmc: TITLE_ABS:depression AND TITLE_ABS:neuroinflammation
@@ -230,10 +255,11 @@ routes:
     section: C
     title: C4　抑郁症与脑屏障/脉络丛
     source_queries:
-      pubmed: (("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract] OR "treatment-resistant
-        depression"[Title/Abstract]) AND ("blood-brain barrier"[Title/Abstract] OR "blood brain barrier"[Title/Abstract] OR BBB[Title/Abstract]
-        OR "blood-CSF barrier"[Title/Abstract] OR "blood-cerebrospinal fluid barrier"[Title/Abstract] OR BCSFB[Title/Abstract] OR "choroid plexus"[Title/Abstract]
-        OR "tight junction"[Title/Abstract] OR claudin[Title/Abstract] OR occludin[Title/Abstract] OR "brain endothelial"[Title/Abstract]))
+      pubmed: (("Depressive Disorder"[Mesh] OR depression[Title/Abstract] OR "major depressive disorder"[Title/Abstract] OR
+        "treatment-resistant depression"[Title/Abstract]) AND ("blood-brain barrier"[Title/Abstract] OR "blood brain barrier"[Title/Abstract]
+        OR BBB[Title/Abstract] OR "blood-CSF barrier"[Title/Abstract] OR "blood-cerebrospinal fluid barrier"[Title/Abstract]
+        OR BCSFB[Title/Abstract] OR "choroid plexus"[Title/Abstract] OR "tight junction"[Title/Abstract] OR claudin[Title/Abstract]
+        OR occludin[Title/Abstract] OR "brain endothelial"[Title/Abstract]))
       crossref: depression blood brain barrier choroid plexus
       openalex: depression blood brain barrier choroid plexus
       europepmc: TITLE_ABS:depression AND (TITLE_ABS:"blood-brain barrier" OR TITLE_ABS:"choroid plexus")
@@ -257,9 +283,10 @@ routes:
     section: D
     title: D1　意识的神经基础
     source_queries:
-      pubmed: ((consciousness[Title/Abstract] OR "neural correlates of consciousness"[Title/Abstract] OR "neural basis of consciousness"[Title/Abstract]
-        OR "conscious experience"[Title/Abstract] OR "subjective experience"[Title/Abstract] OR "phenomenal consciousness"[Title/Abstract] OR
-        "conscious awareness"[Title/Abstract] OR "conscious access"[Title/Abstract] OR "conscious perception"[Title/Abstract]))
+      pubmed: ((consciousness[Title/Abstract] OR "neural correlates of consciousness"[Title/Abstract] OR "neural basis of
+        consciousness"[Title/Abstract] OR "conscious experience"[Title/Abstract] OR "subjective experience"[Title/Abstract]
+        OR "phenomenal consciousness"[Title/Abstract] OR "conscious awareness"[Title/Abstract] OR "conscious access"[Title/Abstract]
+        OR "conscious perception"[Title/Abstract]))
       crossref: consciousness neural correlates conscious experience subjective experience
       openalex: consciousness neural correlates conscious experience
       europepmc: TITLE_ABS:consciousness OR TITLE_ABS:"conscious experience"
@@ -279,9 +306,10 @@ routes:
     section: D
     title: D2　意识理论与实证验证
     source_queries:
-      pubmed: (("global neuronal workspace"[Title/Abstract] OR "global workspace theory"[Title/Abstract] OR "integrated information theory"[Title/Abstract]
-        OR "higher-order theory"[Title/Abstract] OR "higher-order thought"[Title/Abstract] OR "recurrent processing theory"[Title/Abstract] OR
-        "predictive processing"[Title/Abstract] AND consciousness[Title/Abstract] OR "consciousness theory comparison"[Title/Abstract]))
+      pubmed: (("global neuronal workspace"[Title/Abstract] OR "global workspace theory"[Title/Abstract] OR "integrated information
+        theory"[Title/Abstract] OR "higher-order theory"[Title/Abstract] OR "higher-order thought"[Title/Abstract] OR "recurrent
+        processing theory"[Title/Abstract] OR "predictive processing"[Title/Abstract] AND consciousness[Title/Abstract] OR
+        "consciousness theory comparison"[Title/Abstract]))
       crossref: global neuronal workspace integrated information theory consciousness
       openalex: global neuronal workspace integrated information theory consciousness
       europepmc: TITLE_ABS:"global neuronal workspace" OR TITLE_ABS:"integrated information theory"
@@ -303,10 +331,10 @@ routes:
     section: D
     title: D3　意识状态与脑机制
     source_queries:
-      pubmed: (("conscious brain states"[Title/Abstract] OR "wakefulness and consciousness"[Title/Abstract] OR "neural complexity and consciousness"[Title/Abstract]
-        OR "perturbational complexity index"[Title/Abstract] OR "conscious versus unconscious processing"[Title/Abstract] OR (sleep[Title/Abstract]
-        AND consciousness[Title/Abstract]) OR (anesthesia[Title/Abstract] AND consciousness[Title/Abstract]) OR (anaesthesia[Title/Abstract] AND
-        consciousness[Title/Abstract])))
+      pubmed: (("conscious brain states"[Title/Abstract] OR "wakefulness and consciousness"[Title/Abstract] OR "neural complexity
+        and consciousness"[Title/Abstract] OR "perturbational complexity index"[Title/Abstract] OR "conscious versus unconscious
+        processing"[Title/Abstract] OR (sleep[Title/Abstract] AND consciousness[Title/Abstract]) OR (anesthesia[Title/Abstract]
+        AND consciousness[Title/Abstract]) OR (anaesthesia[Title/Abstract] AND consciousness[Title/Abstract])))
       crossref: consciousness neural complexity perturbational complexity sleep anesthesia
       openalex: consciousness neural complexity perturbational complexity sleep anesthesia
       europepmc: TITLE_ABS:"perturbational complexity index" OR TITLE_ABS:"conscious brain states"

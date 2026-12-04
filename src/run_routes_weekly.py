@@ -76,10 +76,16 @@ def route_records(code,cfg,start,end,client,sources=SOURCES):
         label={'pubmed':'PubMed','europepmc':'Europe PMC','crossref':'Crossref','openalex':'OpenAlex'}[source]
         print(json.dumps({'stage':'source_start','route':code,'source':label,'time_utc':dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
         try:
-            if source=='pubmed':raw,meta=client.pubmed(cfg['source_queries'][source],start,end)
-            else:raw,meta=getattr(client,source)(cfg['source_queries'][source],end)
-            allrows.extend(_record(x,label) for x in raw)
-            audit['sources'][label]={'status':'SUCCESS','meta':meta,'retrieved':len(raw)}
+            queries=cfg['source_queries'][source]
+            if isinstance(queries,str):queries=[queries]
+            if not queries:raise ValueError('empty source queries')
+            raw_all=[];metadata=[]
+            for query in queries:
+                if source=='pubmed':raw,meta=client.pubmed(query,start,end)
+                else:raw,meta=getattr(client,source)(query,end)
+                raw_all.extend(raw);metadata.append(meta)
+            allrows.extend(_record(x,label) for x in raw_all)
+            audit['sources'][label]={'status':'SUCCESS','meta':metadata,'retrieved':len(raw_all)}
         except (SearchError,KeyError,ValueError,ET.ParseError) as exc:
             audit['errors'].append({'source':label,'error':f'{type(exc).__name__}: {exc}'})
             audit['sources'][label]={'status':'SOURCE_FAILED','retrieved':None}
