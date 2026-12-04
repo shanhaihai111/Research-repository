@@ -213,6 +213,10 @@ def main(argv=None):
         if audit['status']=='CONTENT_QC_FAILED':
             write_json(out/'pending_translation.json',{'reason':audit['failure'],'status':'BLOCKED'})
         return 1
+    except KeyboardInterrupt:
+        audit['status']='INTERRUPTED'
+        audit['failure']='Operation interrupted before the search completed'
+        return 130
     finally:
         audit['finished_at_utc']=dt.datetime.now(dt.timezone.utc).isoformat();audit['requests']=client.requests
         write_json(out/'search_audit.json',audit)
