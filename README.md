@@ -1,43 +1,29 @@
 # 精神医学与意识科学前沿研究周报
 
-英文名：**Weekly Frontiers in Psychiatry, Taste Biology and Consciousness**。
+固定栏目：A 抑郁症与临床进展、B 味觉受体及味觉感知与疾病、C 脑屏障/脉络丛/CEBPD/神经炎症、D 人脑意识科学。具体独立查询见 `config/routes.yml`；四来源分别使用 PubMed、Europe PMC、Crossref、OpenAlex，日期及排除数写入每次 `search_audit.json`。正式运行不使用旧版 `run_weekly.py` 命令，后者仅保留 PDF/HTML 渲染函数。
 
-这是一个独立、可复现的 Python 项目：从 PubMed E-utilities 获取候选论文，按四个模块筛选，以 PMID/DOI/规范化标题去重，生成离线可交互 HTML、含中文字体且可搜索的 PDF、CSV/JSON 历史索引与审计日志。首期报告使用经 PMID/DOI 核验的真实论文样例；之后可使用同一程序进行在线检索。
-
-## 快速开始
+## 手动预览
 
 ```bash
-cd psychiatry_frontiers_weekly
-python src/run_weekly.py --date 2026-11-15 --sample --no-email
-# 在线检索（需要能访问 PubMed E-utilities）
-python src/run_weekly.py --date YYYY-MM-DD --no-email
+pip install reportlab pyyaml fonttools
+python tests/test_routes.py
+python tests/test_search_clients.py
+python tests/test_chinese_content.py
+python tests/test_email_delivery.py
+# 上一完整自然周；真实来源、真实中文模型调用，不发邮件
+python src/run_routes_weekly.py --no-email
+# 只做检索诊断，指定目标周周一
+python src/run_routes_weekly.py --week-start 2026-11-23 --diagnostic-only
 ```
 
-输出写入 `reports/YYYY-MM-DD/`；历史记录为 `data/history.jsonl`，不会覆盖旧期报告。
+模型必须支持 HTTPS Chat Completions JSON mode。Secret `LLM_API_KEY` 与 Variables `LLM_API_BASE`、`LLM_MODEL`、`LLM_INPUT_USD_PER_MILLION`、`LLM_OUTPUT_USD_PER_MILLION`、`LLM_MAX_REPORT_USD` 配置于 GitHub Actions；具体价格以服务商实际报价填写，订阅 ChatGPT 不提供 API 凭据。OpenAlex 可选 `OPENALEX_API_KEY`；NCBI 联系邮箱可用 `NCBI_CONTACT_EMAIL`。缺少模型配置、任何检索来源失败、中文内容校验失败时，正式邮件停止。未授权的指标不编造：`data/journal_metrics.csv` 是具有来源与版本字段的导入模板。
 
-## 邮件与自动化
+## 自动运行与恢复
 
-- 邮件默认禁用。复制 `config/email.example.env` 为本机私有 `config/email.env`，填入 SMTP 凭据后再用 `--send-email`；首次只会生成 `email_preview.eml`，需显式加 `--confirm-send` 才会真实投递。
-- GitHub Actions 模板在 `.github/workflows/weekly.yml`。需在仓库 Secrets 配置 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`REPORT_RECIPIENT` 后才可能发送；未配置时只生成并归档报告。请先在 Actions 页面手动运行并审阅产物。
-- Windows 备选方案：用任务计划程序导入 `automation/windows_task.xml`，并编辑其中 Python 与项目路径；电脑必须开机并联网。
+`.github/workflows/weekly.yml` 在北京时间周一 08:30 尽力触发，另有北京时间每天 09:15 的 watchdog。GitHub schedule 可能延迟，不能承诺准点。相同报告周按周一日期计算，已记录邮件提交的报告周不重复发送。手动运行默认无邮件；正式生产的计划任务在质量闸门通过后自动投递。Windows `automation/run_weekly.ps1` 仅是可选本地无邮件诊断入口，不是生产调度。旧版命令直接拒绝运行。
 
-## 科学审计边界
+每期运行放入 `reports/<week_start>/run_<UTC时间>/`，包括 HTML/PDF、`search_audit.json`、`candidate_examples.json`、`included_records.csv`、排除和待核验队列、`content_qc.json`、`run_summary.md`、`email_delivery.json`。Actions Summary 和 artifact 另有可点击入口。失败也保存诊断，旧报告不会覆盖。
 
-- 只把出版商页面/PMID/DOI 可核验的条目作为正式文献；预印本另标“早期研究”。
-- 首次在线日期优先，其次 Epub/出版日期；数据库发现日期单独记录。旧文献补录会显示为“补录”，不会误称为当周发表。
-- 不可合法核验的 CAS 2025 分区与最新 JCR IF 均显示“未核验”，绝不推定。请把获得授权的表格放到 `data/journal_metrics.csv` 后运行。
-- 自动中文摘要为可追溯的模板化摘要；`data/curated_notes.json` 可存入人工或获授权模型复核的深入解读。程序不会凭空补全摘要未报告的细节。
+SMTP Secrets 为 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`REPORT_RECIPIENT`，可选 `SMTP_FROM` 必须与已认证账号相同。`REPORT_EXPECTED_RECIPIENT` 默认 `ghl0115@163.com`。服务器状态 `SMTP_ACCEPTED` 不等于最终收件箱投递。不要在代码、日志或聊天中放密钥。手动发送必须显式 `--send-email --confirm-send`；历史报告不得自动重发。
 
-## 目录
-
-- `src/run_weekly.py`：核心命令行程序。
-- `config/topics.yml`：四模块检索式、纳排关键词和颜色。
-- `data/sample_verified_records.json`：首期真实文献的可审计种子数据。
-- `data/journal_metrics.csv`：可选的、人工授权后导入的 CAS/JCR 指标表。
-- `reports/`：每期独立 HTML、PDF、CSV、审计 JSON。
-- `logs/`：每次运行的 JSON 日志。
-- `automation/`：GitHub Actions 和 Windows 任务计划模板。
-
-## 修改主题与时间
-
-修改 `config/topics.yml` 中的查询即可调整范围。GitHub cron 使用 UTC；周一 08:30（上海时间）对应周一 00:30 UTC，夏令时不影响中国时区。Windows 任务在本机时区运行。
+目前没有合法 2025 版中科院分区/JCR IF 数据时标“未核验”。未获得摘要的论文只保留真实元数据，不编造结果。科学内容生成与二次核验的代码位于 `src/chinese_content.py`。历史归档 `data/history.jsonl` 仅在报告正式提交后追加。

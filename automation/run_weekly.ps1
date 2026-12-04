@@ -1,6 +1,6 @@
-# Edit only these two paths after copying the project to Windows.
-$Project = "C:\\Research\\psychiatry_frontiers_weekly"
-$Python = "C:\\Python312\\python.exe"
+# Optional local diagnostic entry point. GitHub Actions is the production scheduler.
+$Project = Split-Path -Parent $PSScriptRoot
+$Python = "python"
 Set-Location $Project
-& $Python .\\src\\run_weekly.py --no-email
+& $Python .\src\run_routes_weekly.py --no-email
 exit $LASTEXITCODE

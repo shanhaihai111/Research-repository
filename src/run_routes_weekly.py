@@ -1,183 +1,240 @@
 #!/usr/bin/env python3
-"""Route-based weekly discovery with auditable PubMed, Crossref and OpenAlex checks.
-
-No publication is called a weekly item until a source publication date falls in
-the selected window.  Database indexing dates are used only for discovery.
-"""
+"""Fail-closed route runner. GitHub Actions and local entry points use this script."""
 from __future__ import annotations
-import argparse, csv, datetime as dt, html, json, re, time, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from collections import defaultdict
+import argparse, csv, datetime as dt, html, json, os, re, sys, traceback
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from xml.etree import ElementTree as ET
-
 import run_weekly as legacy
+from search_clients import Client, SearchError
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA, REPORTS, LOGS, CONFIG=(ROOT/x for x in ('data','reports','logs','config'))
-
-def get_json(url, errors, source, route, tries=2):
-    last=''
-    for attempt in range(tries):
-        try:
-            req=urllib.request.Request(url,headers={'User-Agent':'PsychiatryFrontiersWeekly/2.0 (literature-monitor; mailto:research@example.invalid)'})
-            with urllib.request.urlopen(req,timeout=12) as r: return json.load(r)
-        except Exception as exc:
-            last=f'{type(exc).__name__}: {exc}'; time.sleep(1+attempt)
-    errors.append({'route':route,'source':source,'error':last})
-    return None
+SOURCES=('pubmed','europepmc','crossref','openalex')
 
 def iso_date(v):
-    if isinstance(v,list) and v: v='-'.join(str(x) for x in v[:3])
+    if isinstance(v,list): v='-'.join(str(x) for x in v[:3])
     s=str(v or '')
-    m=re.search(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})',s)
-    if m:
-        try:return dt.date(*map(int,m.groups())).isoformat()
-        except ValueError:return ''
-    # PubMed often supplies dates as "2026 Nov 14" rather than ISO strings.
-    for fmt in ('%Y %b %d','%Y %B %d'):
-        try:return dt.datetime.strptime(re.sub(r'\s+',' ',s.strip()),fmt).date().isoformat()
+    for fmt in ('%Y-%m-%d','%Y/%m/%d','%Y %b %d','%Y %B %d'):
+        try:return dt.datetime.strptime(s.strip(),fmt).date().isoformat()
         except ValueError:pass
     return ''
 
-def pubmed(route, query, start, end, limit, errors):
-    # Publication-date and record-entry searches are intentionally independent.
-    # The first is the authoritative weekly discovery query; the second only
-    # catches delayed indexing and is never itself used as publication date.
-    lo=(end-dt.timedelta(days=89)).strftime('%Y/%m/%d'); hi=end.strftime('%Y/%m/%d')
-    week=f'({query}) AND ("{start.strftime("%Y/%m/%d")}"[Date - Publication] : "{hi}"[Date - Publication])'
-    created=f'({query}) AND ("{lo}"[Date - Create] : "{hi}"[Date - Create])'
-    def search(q):
-        raw=get_json('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?'+urllib.parse.urlencode({'db':'pubmed','term':q,'retmax':limit,'retmode':'json','sort':'pub date'}),errors,'PubMed',route,2)
-        x=(raw or {}).get('esearchresult',{}); return x.get('idlist',[]),int(x.get('count','0'))
-    week_ids,week_count=search(week); create_ids,create_count=search(created)
-    ids=list(dict.fromkeys(week_ids+create_ids))
-    if not ids:return [],{'publication_date_query':week,'entry_date_query':created,'returned_publication_date':week_count,'returned_entry_date':create_count,'retrieved':0}
-    summ=get_json('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?'+urllib.parse.urlencode({'db':'pubmed','id':','.join(ids),'retmode':'json'}),errors,'PubMed',route,2)
-    if not summ:
-        return [],{'publication_date_query':week,'entry_date_query':created,
-                   'returned_publication_date':week_count,'returned_entry_date':create_count,
-                   'retrieved':0,'metadata_fetch_failed':True}
-    absmap={}
-    try:
-        ef='https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?'+urllib.parse.urlencode({'db':'pubmed','id':','.join(ids),'retmode':'xml'})
-        xml=urllib.request.urlopen(urllib.request.Request(ef,headers={'User-Agent':'PsychiatryFrontiersWeekly/2.0'}),timeout=12).read()
-        for art in ET.fromstring(xml).findall('.//PubmedArticle'):
-            p=art.findtext('.//PMID') or ''; absmap[p]=' '.join(''.join(n.itertext()).strip() for n in art.findall('.//Abstract/AbstractText')).strip()
-    except Exception as exc: errors.append({'route':route,'source':'PubMed EFetch','error':str(exc)})
-    rows=[]
-    for p in ids:
-        x=summ.get('result',{}).get(p,{})
-        ident={i.get('idtype',''):i.get('value','') for i in x.get('articleids',[]) if isinstance(i,dict)}
-        epub=iso_date(x.get('epubdate')); printdate=iso_date(x.get('pubdate'))
-        rows.append({'pmid':p,'doi':ident.get('doi',''),'title':x.get('title','').rstrip('.'),'journal':x.get('fulljournalname') or x.get('source',''),'online_date':epub or printdate,'date_sources':{'pubmed_epub':epub,'pubmed_print':printdate},'abstract':absmap.get(p,''),'type':','.join(x.get('pubtype',[])[:4]) or '待人工判定','publisher_url':f'https://pubmed.ncbi.nlm.nih.gov/{p}/','sources':['PubMed'],'evidence':'PubMed 元数据及 EFetch 摘要核验。'})
-    return rows,{'publication_date_query':week,'entry_date_query':created,'returned_publication_date':week_count,'returned_entry_date':create_count,'retrieved':len(rows)}
+def identity(a):
+    return (a.get('doi') or '').lower().replace('https://doi.org/','') or ('pmid:'+a['pmid'] if a.get('pmid') else legacy.norm_title(a.get('title','')))
 
-def crossref(route, query, start, end, limit, errors):
-    params={'query.bibliographic':query,'filter':f'from-pub-date:{(end-dt.timedelta(days=89)).isoformat()},until-pub-date:{end.isoformat()},type:journal-article','rows':limit,'select':'DOI,title,container-title,published-online,published-print,published,abstract,URL,type'}
-    raw=get_json('https://api.crossref.org/works?'+urllib.parse.urlencode(params),errors,'Crossref',route)
-    if not raw:return [],{'returned':0,'error':True}
-    items=raw.get('message',{}).get('items',[]); rows=[]
-    for x in items:
-        online=iso_date(x.get('published-online',{}).get('date-parts',[[]])[0]); pr=iso_date(x.get('published-print',{}).get('date-parts',[[]])[0]); pub=iso_date(x.get('published',{}).get('date-parts',[[]])[0])
-        rows.append({'pmid':'','doi':x.get('DOI',''),'title':(x.get('title')or[''])[0].rstrip('.'),'journal':(x.get('container-title')or[''])[0],'online_date':online or pr or pub,'date_sources':{'crossref_online':online,'crossref_print':pr,'crossref_published':pub},'abstract':re.sub('<[^>]+>',' ',x.get('abstract','')),'type':x.get('type','journal-article'),'publisher_url':x.get('URL',''),'sources':['Crossref'],'evidence':'Crossref DOI/元数据核验；摘要字段可用时仅作候选筛选。'})
-    return rows,{'query':query,'returned':len(items),'retrieved':len(rows)}
-
-def openalex(route, query, start, end, limit, errors):
-    params={'search':query,'filter':f'from_publication_date:{(end-dt.timedelta(days=89)).isoformat()},to_publication_date:{end.isoformat()},type:article','per-page':limit}
-    raw=get_json('https://api.openalex.org/works?'+urllib.parse.urlencode(params),errors,'OpenAlex',route)
-    if not raw:return [],{'returned':0,'error':True}
-    rows=[]
-    for x in raw.get('results',[]):
-        inv=x.get('abstract_inverted_index') or {}; words=[]
-        if inv:
-            pos={p:w for w,ps in inv.items() for p in ps}; words=[pos[i] for i in range(max(pos)+1) if i in pos]
-        doi=(x.get('doi')or'').replace('https://doi.org/','')
-        rows.append({'pmid':'','doi':doi,'title':x.get('title','').rstrip('.'),'journal':((x.get('primary_location')or{}).get('source')or{}).get('display_name',''),'online_date':iso_date(x.get('publication_date')),'date_sources':{'openalex_publication':iso_date(x.get('publication_date'))},'abstract':' '.join(words),'type':x.get('type','article'),'publisher_url':x.get('doi') or x.get('id',''),'sources':['OpenAlex'],'evidence':'OpenAlex 元数据用于交叉补检；出版日期需与 DOI/期刊页复核。'})
-    return rows,{'query':query,'returned':raw.get('meta',{}).get('count',len(rows)),'retrieved':len(rows)}
-
-def key(a): return (a.get('doi')or'').lower() or ('pmid:'+a['pmid'] if a.get('pmid') else legacy.norm_title(a.get('title','')))
 def merge(rows):
-    out={}
+    out=[]; byid={}
     for a in rows:
-        k=key(a)
-        if not k:continue
-        if k not in out:out[k]=a
-        else:
-            b=out[k]; b['sources']=sorted(set(b.get('sources',[])+a.get('sources',[])))
-            b['routes']=sorted(set(b.get('routes',[])+a.get('routes',[])))
-            b['modules']=sorted(set(b.get('modules',[])+a.get('modules',[])))
-            b['date_sources']={**b.get('date_sources',{}),**a.get('date_sources',{})}
-            if not b.get('abstract') and a.get('abstract'): b['abstract']=a['abstract']
-            if not b.get('online_date') and a.get('online_date'): b['online_date']=a['online_date']
-            if not b.get('pmid') and a.get('pmid'):b['pmid']=a['pmid']
-    return list(out.values())
+        keys=[('doi',a['doi'].lower().replace('https://doi.org/',''))] if a.get('doi') else []
+        if a.get('pmid'):keys.append(('pmid',a['pmid']))
+        if a.get('title'):keys.append(('title',legacy.norm_title(a['title'])))
+        old=next((byid[k] for k in keys if k in byid),None)
+        if old is None:
+            old=a;out.append(old)
+        elif old is not a:
+            for f in ('sources','routes','modules'):old[f]=sorted(set(old.get(f,[])+a.get(f,[])))
+            old['date_sources']={**old.get('date_sources',{}),**a.get('date_sources',{})}
+            for f in ('abstract','doi','pmid','online_date'):
+                if not old.get(f) and a.get(f):old[f]=a[f]
+            online=[iso_date(old['date_sources'].get(k)) for k in
+                    ('pubmed_article_electronic','pubmed_epub','crossref_online','europepmc_first')]
+            online=[x for x in online if x]
+            if online:old['online_date']=min(online)
+        for k in keys:byid[k]=old
+    return out
 
 def relevant(a,cfg):
     text=(a.get('title','')+' '+a.get('abstract','')).lower()
-    inc=cfg.get('include_any',[]); req=cfg.get('require_any',[]); exc=cfg.get('exclude_any',[])
-    return (not inc or any(x.lower() in text for x in inc)) and (not req or any(x.lower() in text for x in req)) and not any(x.lower() in text for x in exc)
+    return (not cfg.get('include_any') or any(x.lower() in text for x in cfg['include_any'])) and (not cfg.get('require_any') or any(x.lower() in text for x in cfg['require_any'])) and not any(x.lower() in text for x in cfg.get('exclude_any',[]))
 
 def formal_publication(a):
-    """Conservative separation of formal articles from preprints/corrections."""
     kind=(a.get('type','')+' '+a.get('title','')).lower()
-    return not any(x in kind for x in ('preprint','published erratum','correction:','correction to:'))
+    return not any(x in kind for x in ('preprint','published erratum','correction:','correction to:','retracted:','retraction:'))
 
-def route_records(code,cfg,start,end,limit,errors,sources=('pubmed','crossref','openalex')):
-    queries=cfg['source_queries']
-    p,pa=(pubmed(code,queries['pubmed'],start,end,limit,errors) if 'pubmed' in sources else ([],{'skipped':True}))
-    c,ca=(crossref(code,queries['crossref'],start,end,limit,errors) if 'crossref' in sources else ([],{'skipped':True}))
-    o,oa=(openalex(code,queries['openalex'],start,end,limit,errors) if 'openalex' in sources else ([],{'skipped':True}))
-    unique=merge(p+c+o); dated=[a for a in unique if legacy.parse_date(a.get('online_date'))]; pending=[a for a in unique if not legacy.parse_date(a.get('online_date'))]
-    weekly=[a for a in dated if start<=legacy.parse_date(a['online_date'])<=end]; topical=[a for a in weekly if relevant(a,cfg)]; formal=[a for a in topical if formal_publication(a)]
-    for a in formal:
-        a['routes']=[code]; a['modules']=[cfg['section']]; a['direct_evidence']=cfg.get('direct_evidence',True)
-    audit={'route':code,'title':cfg['title'],'queries':{'PubMed':pa,'Crossref':ca,'OpenAlex':oa},'source_candidates':{'PubMed':len(p),'Crossref':len(c),'OpenAlex':len(o)},'merged_unique':len(unique),'date_resolved':len(dated),'date_pending':len(pending),'target_week':len(weekly),'topic_relevant':len(topical),'formal_peer_review_candidates':len(formal),'final_display_before_crossroute_dedupe':min(len(formal),cfg.get('display_limit',8)),'exclusions':{'outside_target_week_or_delayed':len(dated)-len(weekly),'date_unresolved':len(pending),'topic_or_scope':len(weekly)-len(topical),'preprint_or_correction':len(topical)-len(formal)}}
-    return formal[:cfg.get('display_limit',8)],audit,unique[:10]
+def _record(x,source):
+    if source=='PubMed':
+        date=(iso_date(x['date_sources'].get('pubmed_article_electronic')) or
+              iso_date(x['date_sources'].get('pubmed_epub')) or
+              iso_date(x['date_sources'].get('pubmed_print')))
+        x['online_date']=date
+        return x
+    if source=='Crossref':
+        def part(field):return iso_date(((x.get(field) or {}).get('date-parts') or [[]])[0])
+        dates={'crossref_online':part('published-online'),'crossref_print':part('published-print'),'crossref_published':part('published')}
+        return {'doi':x.get('DOI',''),'pmid':'','title':(x.get('title') or [''])[0].rstrip('.'),'journal':(x.get('container-title') or [''])[0], 'online_date':dates['crossref_online'] or dates['crossref_print'] or dates['crossref_published'], 'date_sources':dates,'abstract':re.sub('<[^>]+>',' ',x.get('abstract') or '').strip(),'type':x.get('type',''), 'publisher_url':x.get('URL',''),'sources':[source]}
+    if source=='OpenAlex':
+        inv=x.get('abstract_inverted_index') or {};pos={p:w for w,positions in inv.items() for p in positions}
+        abstract=' '.join(pos[i] for i in sorted(pos))
+        return {'doi':(x.get('doi') or '').replace('https://doi.org/',''),'pmid':'','title':x.get('title','').rstrip('.'),'journal':((x.get('primary_location') or {}).get('source') or {}).get('display_name',''),'online_date':iso_date(x.get('publication_date')),'date_sources':{'openalex_publication':x.get('publication_date','')},'abstract':abstract,'type':x.get('type',''),'publisher_url':x.get('doi') or x.get('id',''),'sources':[source]}
+    # Europe PMC core results
+    return {'doi':x.get('doi',''),'pmid':x.get('id','') if x.get('source')=='MED' else '', 'title':re.sub('<[^>]+>','',x.get('title','')).rstrip('.'),'journal':(x.get('journalInfo') or {}).get('journal',{}).get('title',''),'online_date':iso_date(x.get('firstPublicationDate')),'date_sources':{'europepmc_first':x.get('firstPublicationDate',''),'europepmc_index':x.get('firstIndexDate','')},'abstract':re.sub('<[^>]+>',' ',x.get('abstractText') or '').strip(),'type':x.get('pubTypeList',{}).get('pubType',[''])[0] if isinstance(x.get('pubTypeList'),dict) else 'journal-article','publisher_url':f'https://europepmc.org/article/{x.get("source", "MED")}/{x.get("id", "")}', 'sources':[source]}
 
-def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('--date',default=dt.date.today().isoformat(),help='Monday after the target natural week'); ap.add_argument('--no-email',action='store_true'); ap.add_argument('--send-email',action='store_true'); ap.add_argument('--confirm-send',action='store_true'); ap.add_argument('--diagnostic-only',action='store_true'); ap.add_argument('--routes',default='',help='Comma-separated route codes for a bounded diagnostic run'); ap.add_argument('--per-route',type=int,default=250); ap.add_argument('--sources',default='pubmed,crossref,openalex'); args=ap.parse_args()
-    endday=dt.date.fromisoformat(args.date)-dt.timedelta(days=1); start=endday-dt.timedelta(days=6)
-    routes=legacy.load_yaml(CONFIG/'routes.yml')['routes'];
-    if args.routes:
-        wanted={x.strip() for x in args.routes.split(',') if x.strip()}; routes={k:v for k,v in routes.items() if k in wanted}
-    errors=[]; audits=[]; allrows=[]; samples={}
-    # Four concurrent routes keep the run practical while avoiding an uncontrolled
-    # burst to any one scholarly API.
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        source_set=tuple(x.strip().lower() for x in args.sources.split(',') if x.strip())
-        futures={pool.submit(route_records,code,cfg,start,endday,args.per_route,errors,source_set):code for code,cfg in routes.items()}
-        for future in as_completed(futures):
-            code=futures[future]; rows,audit,example=future.result(); allrows.extend(rows); audits.append(audit); samples[code]=example
-    audits.sort(key=lambda x:x['route'])
-    unique=merge(allrows); history=legacy.load_history(); seen={key(x) for x in history}; final=[]
+def route_records(code,cfg,start,end,client,sources=SOURCES):
+    allrows=[]; audit={'route':code,'title':cfg['title'],'queries':cfg['source_queries'],'sources':{},'errors':[]}
+    for source in sources:
+        label={'pubmed':'PubMed','europepmc':'Europe PMC','crossref':'Crossref','openalex':'OpenAlex'}[source]
+        print(json.dumps({'stage':'source_start','route':code,'source':label,'time_utc':dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
+        try:
+            if source=='pubmed':raw,meta=client.pubmed(cfg['source_queries'][source],start,end)
+            else:raw,meta=getattr(client,source)(cfg['source_queries'][source],end)
+            allrows.extend(_record(x,label) for x in raw)
+            audit['sources'][label]={'status':'SUCCESS','meta':meta,'retrieved':len(raw)}
+        except (SearchError,KeyError,ValueError,ET.ParseError) as exc:
+            audit['errors'].append({'source':label,'error':f'{type(exc).__name__}: {exc}'})
+            audit['sources'][label]={'status':'SOURCE_FAILED','retrieved':None}
+        print(json.dumps({'stage':'source_end','route':code,'source':label,'status':audit['sources'][label]['status'],'time_utc':dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
+    unique=merge(allrows)
+    dated=[a for a in unique if legacy.parse_date(a.get('online_date'))]
+    weekly=[a for a in dated if start<=legacy.parse_date(a['online_date'])<=end]
+    topical=[a for a in weekly if relevant(a,cfg)]
+    formal=[a for a in topical if formal_publication(a)]
+    for a in formal:a['routes']=[code];a['modules']=[cfg['section']]
+    audit.update({'merged_unique':len(unique),'date_resolved':len(dated),'date_pending':len(unique)-len(dated),'target_week':len(weekly),'topic_relevant':len(topical),'formal_candidates':len(formal),'abstract_available':sum(bool(a.get('abstract')) for a in formal),'displayed':min(len(formal),cfg.get('display_limit',8)),'exclusions':{'outside_week':len(dated)-len(weekly),'date_unresolved':len(unique)-len(dated),'topic':len(weekly)-len(topical),'nonformal':len(topical)-len(formal)},'status':'PARTIAL_FAILURE' if audit['errors'] else 'SEARCH_COMPLETE'})
+    examples=[]
     for a in unique:
-        if key(a) in seen:continue
-        final.append(a)
-    # Route membership must survive cross-source consolidation.
-    for a in final:
-        a['route_titles']=[routes[r]['title'] for r in a.get('routes',[])]; legacy.metrics_lookup([a])
-    out=REPORTS/args.date; out.mkdir(parents=True,exist_ok=True); LOGS.mkdir(exist_ok=True)
-    audit={'run_date':args.date,'coverage_start':start.isoformat(),'coverage_end':endday.isoformat(),'routes':audits,'cross_route_unique':len(unique),'history_duplicates':len(unique)-len(final),'final_unique':len(final),'api_errors':errors,'test_scope':'不发送邮件；该次为本地诊断/预览运行。'}
-    (out/'search_audit.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2),encoding='utf-8')
-    (out/'candidate_examples.json').write_text(json.dumps(samples,ensure_ascii=False,indent=2),encoding='utf-8')
-    with (out/'included_records.csv').open('w',newline='',encoding='utf-8-sig') as f:
-        fields=['routes','title','doi','pmid','journal','online_date','sources','type','evidence']; w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader();[w.writerow({**a,'routes':';'.join(a.get('routes',[])),'sources':';'.join(a.get('sources',[]))}) for a in final]
-    # One primary A-D placement per paper prevents double counting; all route labels
-    # remain in the card and audit for transparent cross-listing.
-    section_topics={s:{'title':s+'　'+name,'color':color} for s,name,color in [('A','抑郁症与游戏成瘾','#22577A'),('B','味觉受体、味觉感知与疾病','#8C5A1E'),('C','脑屏障、脉络丛、CEBPD与神经炎症','#7A3E65'),('D','人脑意识科学','#3D5A80')]}
-    for a in final:
-        a['modules']=[a.get('modules',['A'])[0]]
-        a['route_label']='；'.join(a.get('route_titles',[]))
-    legacy_audit={'candidates':sum(x['merged_unique'] for x in audits),'duplicates':len(unique)-len(final),'out_of_window':sum(x['exclusions']['outside_target_week_or_delayed'] for x in audits),'api_errors':len(errors)}
-    (out/f'Weekly_Research_Report_{dt.date.fromisoformat(args.date):%Y%m%d}.html').write_text(legacy.make_html(final,section_topics,start,endday,args.date,legacy_audit),encoding='utf-8')
-    legacy.make_pdf(final,section_topics,start,endday,args.date,out/f'Weekly_Research_Report_{dt.date.fromisoformat(args.date):%Y%m%d}.pdf')
-    email_status='disabled'
-    if not args.no_email and not args.diagnostic_only:
-        email_status=legacy.email_preview(out,dt.date.fromisoformat(args.date).strftime('%Y%m%d'),final,start,endday,args.send_email,args.confirm_send)
-    if final and not args.diagnostic_only:
-        with (DATA/'history.jsonl').open('a',encoding='utf-8') as f:
-            for a in final:f.write(json.dumps({**a,'first_found':args.date,'report_week':args.date},ensure_ascii=False)+'\n')
-    (LOGS/f'route_run_{args.date}.json').write_text(json.dumps({**audit,'email_status':email_status},ensure_ascii=False,indent=2),encoding='utf-8')
-    print(json.dumps({'coverage':[start.isoformat(),endday.isoformat()],'routes':len(routes),'final_unique':len(final),'api_errors':len(errors),'email':email_status,'audit':str(out/'search_audit.json')},ensure_ascii=False))
-if __name__=='__main__':main()
+        reason=('date_pending' if not legacy.parse_date(a.get('online_date')) else
+                'outside_week' if a not in weekly else 'topic' if a not in topical else
+                'nonformal' if a not in formal else 'candidate')
+        examples.append({'title':a.get('title'),'doi':a.get('doi'),'date':a.get('online_date'),
+                         'reason':reason,'sources':a.get('sources',[])})
+    # Select only after cross-source/route deduplication and metrics matching.
+    return formal,audit,examples
+
+def write_json(path,data):path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+
+def main(argv=None):
+    ap=argparse.ArgumentParser();ap.add_argument('--date',help='Run date in Asia/Shanghai');ap.add_argument('--week-start',help='Explicit Monday of report week');ap.add_argument('--no-email',action='store_true');ap.add_argument('--send-email',action='store_true');ap.add_argument('--confirm-send',action='store_true');ap.add_argument('--diagnostic-only',action='store_true');ap.add_argument('--routes',default='');ap.add_argument('--sources',default=','.join(SOURCES));ap.add_argument('--max-records',type=int,default=30000)
+    args=ap.parse_args(argv)
+    run_date=dt.date.fromisoformat(args.date) if args.date else dt.datetime.now(ZoneInfo('Asia/Shanghai')).date()
+    start=dt.date.fromisoformat(args.week_start) if args.week_start else legacy.monday_window(run_date)[0]
+    if start.weekday():ap.error('--week-start must be a Monday')
+    end=start+dt.timedelta(days=6)
+    report_date=start+dt.timedelta(days=7)
+    now=dt.datetime.now(dt.timezone.utc)
+    out=REPORTS/start.isoformat()/('run_'+now.strftime('%Y%m%dT%H%M%SZ'))
+    out.mkdir(parents=True,exist_ok=False)
+    routes=legacy.load_yaml(CONFIG/'routes.yml')['routes']
+    if args.routes:routes={k:v for k,v in routes.items() if k in args.routes.split(',')}
+    sources=tuple(x for x in args.sources.split(',') if x in SOURCES)
+    planned=dt.datetime.combine(report_date,dt.time(0,30),dt.timezone.utc)
+    audit={'week_start':start.isoformat(),'week_end':end.isoformat(),'run_date':run_date.isoformat(),
+           'planned_at_utc':planned.isoformat(),'trigger':os.getenv('GITHUB_EVENT_NAME','manual'),
+           'started_at_utc':now.isoformat(),'delay_seconds':round((now-planned).total_seconds()),
+           'routes':[],'source_errors':[],'status':'RUNNING'}
+    client=Client(max_records=args.max_records)
+    final=[];examples={}
+    try:
+        from email_delivery import previously_attempted
+        prior=LOGS/f'route_run_{report_date.isoformat()}.json'
+        if args.send_email and not args.no_email and previously_attempted(prior):
+            audit['status']='ALREADY_SUBMITTED'
+            audit['email_status']='PREVIEW_ONLY'
+            return 0
+        rows=[]
+        for code,cfg in routes.items():
+            print(json.dumps({'stage':'search','route':code,'time_utc':dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
+            candidates,ra,sample=route_records(code,cfg,start,end,client,sources)
+            rows.extend(candidates);audit['routes'].append(ra);examples[code]=sample;audit['source_errors'].extend([{'route':code,**e} for e in ra['errors']])
+            write_json(out/'search_audit.json',audit)
+        if audit['source_errors']:
+            raise SearchError(f'{len(audit["source_errors"])} search source failures; report withheld')
+        unique=merge(rows)
+        # A preview of the same report week must be reproducible; earlier weeks
+        # stay excluded. Sending still has a separate per-week duplicate guard.
+        seen={identity(x) for x in legacy.load_history() if x.get('report_week')!=report_date.isoformat()}
+        eligible=[a for a in unique if identity(a) not in seen]
+        for a in eligible:legacy.metrics_lookup([a])
+        # A shared article occupies one primary section and one unique count.
+        # Each route retains its own independently audited display limit.
+        chosen=set()
+        for code,cfg in routes.items():
+            pool=[a for a in eligible if code in a.get('routes',[])]
+            pool.sort(key=lambda a: (a.get('cas_2025_major')=='1区',bool(a.get('abstract')),a.get('online_date','')),reverse=True)
+            selected=pool[:cfg.get('display_limit',8)]
+            audit['routes'][list(routes).index(code)]['displayed']=len(selected)
+            for a in selected:chosen.add(id(a))
+        final=[a for a in eligible if id(a) in chosen]
+        audit['unique_before_history']=len(unique);audit['history_duplicates']=len(unique)-len(eligible)
+        audit['eligible_unique']=len(eligible);audit['final_unique']=len(final)
+        audit['section_counts']={s:sum(a.get('modules',[''])[0]==s for a in final) for s in 'ABCD'}
+        audit['route_display_counts']={code:sum(code in a['routes'] for a in final) for code in routes}
+        for a in final:
+            a['route_label']='；'.join(routes[r]['title'] for r in a['routes'])
+            a['modules']=[a['modules'][0]]
+        with (out/'included_records.csv').open('w',newline='',encoding='utf-8-sig') as f:
+            fields=['routes','title','doi','pmid','journal','online_date','sources','type'];w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader()
+            for a in final:w.writerow({**a,'routes':';'.join(a['routes']),'sources':';'.join(a['sources'])})
+        if args.diagnostic_only:
+            audit['status']='DIAGNOSTIC_ONLY';return 0
+        from chinese_content import enrich, config_from_env, ContentError
+        config_from_env() # Missing authorization never falls back to English.
+        _,content_audit=enrich(final,DATA/'chinese_cache')
+        audit['chinese_content']=content_audit
+        write_json(out/'content_qc.json',{'status':'PASSED','validated_records':len(final),'generation':content_audit})
+        topics={s:{'title':s+'　'+name,'color':color} for s,name,color in [('A','抑郁症与临床进展','#22577A'),('B','味觉受体、味觉感知与疾病','#8C5A1E'),('C','脑屏障、脉络丛、CEBPD与神经炎症','#7A3E65'),('D','人脑意识科学','#3D5A80')]}
+        datekey=report_date.strftime('%Y%m%d')
+        (out/f'Weekly_Research_Report_{datekey}.html').write_text(legacy.make_html(final,topics,start,end,report_date.isoformat(),audit),encoding='utf-8')
+        legacy.make_pdf(final,topics,start,end,report_date.isoformat(),out/f'Weekly_Research_Report_{datekey}.pdf')
+        from email_delivery import validate_attachments,previously_attempted
+        validate_attachments(out,datekey)
+        audit['status']='READY_TO_PUBLISH'
+        if args.send_email and not args.no_email:
+            if not args.confirm_send:raise RuntimeError('explicit send flag required')
+            if previously_attempted(LOGS/f'route_run_{report_date.isoformat()}.json'):raise RuntimeError('duplicate send blocked')
+            # A crash after SMTP acceptance must not resend the same issue.
+            LOGS.mkdir(parents=True,exist_ok=True)
+            write_json(LOGS/f'route_run_{report_date.isoformat()}.json',
+                       {'email_status':'FAILED','smtp_submission':'in_progress',
+                        'week_start':start.isoformat(),'status':'SUBMISSION_STARTED'})
+            status=legacy.email_preview(out,datekey,final,start,end,True,True)
+            audit['email_status']=status
+            write_json(LOGS/f'route_run_{report_date.isoformat()}.json',
+                       {'email_status':status,'smtp_submission':'attempted',
+                        'week_start':start.isoformat(),'status':'PUBLISHED' if status=='SMTP_ACCEPTED' else 'FAILED'})
+            if status!='SMTP_ACCEPTED':raise RuntimeError(f'SMTP status {status}; report not published')
+        else:audit['email_status']='PREVIEW_ONLY'
+        if audit['email_status']=='PREVIEW_ONLY':
+            write_json(out/'email_delivery.json',{'status':'PREVIEW_ONLY','smtp_submission':'not_attempted',
+                                                  'final_delivery_confirmed':False})
+        audit['status']='PUBLISHED' if audit['email_status']=='SMTP_ACCEPTED' else 'PREVIEW_READY'
+        # Preserve history only on the actual publication path, never on an unfinished preview.
+        if audit['status']=='PUBLISHED' and final:
+            with (DATA/'history.jsonl').open('a',encoding='utf-8') as f:
+                for a in final:f.write(json.dumps({**a,'first_found':run_date.isoformat(),'report_week':report_date.isoformat()},ensure_ascii=False)+'\n')
+        if audit['email_status']=='SMTP_ACCEPTED':
+            write_json(LOGS/f'route_run_{report_date.isoformat()}.json',
+                       {'email_status':'SMTP_ACCEPTED','smtp_submission':'attempted',
+                        'week_start':start.isoformat(),'status':audit['status']})
+        return 0
+    except Exception as exc:
+        audit['status']='SOURCE_FAILED' if isinstance(exc,SearchError) else 'CONTENT_QC_FAILED' if 'ContentError' in type(exc).__name__ else 'FAILED'
+        audit['failure']=f'{type(exc).__name__}: {exc}'
+        if audit['status']=='CONTENT_QC_FAILED':
+            write_json(out/'pending_translation.json',{'reason':audit['failure'],'status':'BLOCKED'})
+        return 1
+    finally:
+        audit['finished_at_utc']=dt.datetime.now(dt.timezone.utc).isoformat();audit['requests']=client.requests
+        write_json(out/'search_audit.json',audit)
+        write_json(out/'candidate_examples.json',examples)
+        with (out/'excluded_candidates.csv').open('w',newline='',encoding='utf-8-sig') as f:
+            w=csv.DictWriter(f,fieldnames=['route','title','doi','date','reason','sources']);w.writeheader()
+            for code,items in examples.items():
+                for item in items:
+                    if item['reason']!='candidate':w.writerow({'route':code,**item,'sources':';'.join(item['sources'])})
+        write_json(out/'pending_date_verification.json',[
+            {'route':code,**item} for code,items in examples.items() for item in items
+            if item['reason']=='date_pending'])
+        for name in ('candidate_examples.json','pending_translation.json','pending_date_verification.json','content_qc.json','email_delivery.json'):
+            path=out/name
+            if not path.exists():write_json(path,{'status':'NOT_APPLICABLE' if audit['status'] in ('PREVIEW_READY','PUBLISHED') else 'NOT_COMPLETED'})
+        counts=audit.get('section_counts',{})
+        summary=f'# 周报执行摘要\n\n目标周：{start} 至 {end}\n\n状态：{audit["status"]}\n\nA/B/C/D：{counts.get("A","—")}/{counts.get("B","—")}/{counts.get("C","—")}/{counts.get("D","—")}\n\n唯一论文：{audit.get("final_unique","未完成")}\n\n来源错误：{len(audit["source_errors"])}\n\n邮件：{audit.get("email_status","未提交")}（SMTP接受不等于最终送达）\n\n模型及费用：{audit.get("chinese_content","未调用或未完成")}\n\n失败原因：{audit.get("failure","无")}\n\n文件目录：{out}\n'
+        if os.getenv('GITHUB_RUN_ID'):
+            summary+=f'\n[查看本次 Actions 与附件](https://github.com/{os.getenv("GITHUB_REPOSITORY","shanhaihai111/Research-repository")}/actions/runs/{os.environ["GITHUB_RUN_ID"]})\n'
+        (out/'run_summary.md').write_text(summary,encoding='utf-8')
+        if os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as f:f.write(summary)
+        print(json.dumps({'status':audit['status'],'week_start':start.isoformat(),'report_dir':str(out),'errors':len(audit['source_errors']),'email':audit.get('email_status','not_attempted')},ensure_ascii=False),flush=True)
+
+if __name__=='__main__':sys.exit(main())

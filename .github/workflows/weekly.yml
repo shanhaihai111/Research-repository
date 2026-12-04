@@ -1,48 +1,81 @@
 name: Weekly Psychiatry Frontiers
 on:
   schedule:
-    - cron: '30 0 * * 1' # Monday 08:30 Asia/Shanghai
+    - cron: '30 0 * * 1' # Monday 08:30 Asia/Shanghai, best effort
+    - cron: '15 1 * * *' # Daily 09:15 Asia/Shanghai watchdog
   workflow_dispatch:
+    inputs:
+      week_start:
+        description: 'Optional Monday YYYY-MM-DD for preview/backfill'
+        required: false
+        type: string
+      send_report:
+        description: 'Send a manually triggered report (default preview only)'
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: write
+concurrency:
+  group: weekly-report-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - name: Install only report dependencies
+        with:
+          python-version: '3.12'
+      - name: Install report dependencies
         run: pip install reportlab pyyaml fonttools
-      - name: Verify route and report safeguards
+      - name: Run checks
         run: |
           python tests/test_routes.py
-      - name: Build report
+          python tests/test_search_clients.py
+          python tests/test_chinese_content.py
+          python tests/test_email_delivery.py
+      - name: Run report or watchdog recovery
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           REPORT_RECIPIENT: ${{ secrets.REPORT_RECIPIENT }}
+          REPORT_EXPECTED_RECIPIENT: ${{ vars.REPORT_EXPECTED_RECIPIENT || 'ghl0115@163.com' }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_BASE: ${{ vars.LLM_API_BASE }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_MAX_REPORT_USD: ${{ vars.LLM_MAX_REPORT_USD }}
+          LLM_INPUT_USD_PER_MILLION: ${{ vars.LLM_INPUT_USD_PER_MILLION }}
+          LLM_OUTPUT_USD_PER_MILLION: ${{ vars.LLM_OUTPUT_USD_PER_MILLION }}
         run: |
-          if [ -n "$SMTP_PASSWORD" ] && [ -n "$REPORT_RECIPIENT" ]; then
-            mkdir -p config
+          set -euo pipefail
+          args=()
+          if [ -n "${{ inputs.week_start }}" ]; then args+=(--week-start "${{ inputs.week_start }}"); fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "${{ inputs.send_report }}" = true ]; then
             umask 077
-            printf 'SMTP_HOST=%s\nSMTP_PORT=%s\nSMTP_USER=%s\nSMTP_PASSWORD=%s\nREPORT_RECIPIENT=%s\n' "$SMTP_HOST" "$SMTP_PORT" "$SMTP_USER" "$SMTP_PASSWORD" "$REPORT_RECIPIENT" > config/email.env
-            python src/run_routes_weekly.py --send-email --confirm-send
-            rm -f config/email.env
+            trap 'rm -f config/email.env' EXIT
+            printf 'SMTP_HOST=%s\nSMTP_PORT=%s\nSMTP_USER=%s\nSMTP_FROM=%s\nSMTP_PASSWORD=%s\nREPORT_RECIPIENT=%s\nREPORT_EXPECTED_RECIPIENT=%s\n' "$SMTP_HOST" "$SMTP_PORT" "$SMTP_USER" "$SMTP_FROM" "$SMTP_PASSWORD" "$REPORT_RECIPIENT" "$REPORT_EXPECTED_RECIPIENT" > config/email.env
+            python src/run_routes_weekly.py "${args[@]}" --send-email --confirm-send
           else
-            python src/run_routes_weekly.py --no-email
+            python src/run_routes_weekly.py "${args[@]}" --no-email
           fi
-      - name: Upload report artifact
+      - name: Upload report and diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
-        with: {name: weekly-report, path: reports/}
-      - name: Commit archive
+        with:
+          name: weekly-report-${{ github.run_id }}
+          path: |
+            reports/
+            logs/
+      - name: Archive completed reports and failures
+        if: always()
         run: |
-          git config user.name "weekly-report-bot"
-          git config user.email "actions@github.com"
-          git add -f reports data/history.jsonl logs
-          git diff --cached --quiet || git commit -m "archive weekly report"
+          git config user.name weekly-report-bot
+          git config user.email actions@github.com
+          git add -f reports logs data/history.jsonl
+          if [ -d data/chinese_cache ]; then git add -f data/chinese_cache || true; fi
+          git diff --cached --quiet || git commit -m 'archive weekly report and diagnostics'
           git push
-      # Secrets are injected only into this job's temporary environment. They are
-      # never committed, archived, printed, or written to the reports directory.
