@@ -1,7 +1,5 @@
 name: Weekly Psychiatry Frontiers
 on:
-  schedule:
-    - cron: '30 0 * * 1' # Monday 08:30 Asia/Shanghai
   workflow_dispatch:
 permissions:
   contents: write
